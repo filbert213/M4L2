@@ -1,8 +1,11 @@
+
 import discord
 from discord.ext import commands, tasks
-from logic import DatabaseManager, hide_img
+from logic import DatabaseManager, hide_img, create_collage
 from config import TOKEN, DATABASE
 import os
+import cv2
+import io
 
 intents = discord.Intents.default()
 intents.messages = True
@@ -22,16 +25,59 @@ async def start(ctx):
         await ctx.send("Kamu sudah terdaftar!")
     else:
         manager.add_user(user_id, ctx.author.name)
-        await ctx.send("""Hai! Selamat datang! Kamu telah berhasil terdaftar! Kamu akan menerima gambar baru setiap menit, dan kamu akan memiliki kesempatan untuk mendapatkannya! Untuk melakukan ini, kamu perlu mengklik tombol 'Dapatkan!' Hanya tiga pengguna pertama yang mengklik tombol 'Dapatkan!' yang akan mendapatkan gambar! =)""")
+        await ctx.send(
+            """Hai! Selamat datang! Kamu telah berhasil terdaftar!
+Kamu akan menerima gambar baru setiap menit, dan kamu akan memiliki kesempatan untuk mendapatkannya!
+Untuk melakukan ini, kamu perlu mengklik tombol 'Dapatkan!'
+Hanya tiga pengguna pertama yang mengklik tombol 'Dapatkan!' yang akan mendapatkan gambar! =)"""
+        )
 
 # Perintah untuk menampilkan rating
 @bot.command()
 async def rating(ctx):
     res = manager.get_rating()
-    res = [f'| @{x[0]:<11} | {x[1]:<11}|\n{"_"*26}' for x in res]
+    res = [
+        f'| @{x[0]:<11} | {x[1]:<11}|\n{"_"*26}'
+        for x in res
+    ]
     res = '\n'.join(res)
     res = f'|USER_NAME    |COUNT_PRIZE|\n{"_"*26}\n' + res
     await ctx.send(f"```\n{res}\n```")
+
+# Perintah untuk melihat koleksi hadiah pengguna
+@bot.command()
+async def get_my_score(ctx):
+    user_id = ctx.author.id
+    # Mengambil hadiah yang sudah diperoleh
+    info = manager.get_winners_img(user_id)
+    prizes = [x[0] for x in info]
+    # Mengambil semua gambar hadiah
+    all_images = os.listdir('img')
+    image_paths = [
+        f'img/{x}' if x in prizes else f'hidden_img/{x}'
+        for x in all_images
+    ]
+    # Membuat kolase
+    collage = create_collage(image_paths)
+
+    if collage is None:
+        await ctx.send("Tidak ada gambar yang dapat ditampilkan!")
+        return
+    # Mengubah kolase menjadi PNG
+    success, encoded_image = cv2.imencode('.png', collage)
+
+    if not success:
+        await ctx.send("Gagal membuat kolase!")
+        return
+    # Mengirim kolase ke Discord
+    image_file = discord.File(
+        io.BytesIO(encoded_image.tobytes()),
+        filename='my_score.png'
+    )
+    await ctx.send(
+        content="Ini adalah koleksi hadiah kamu!",
+        file=image_file
+    )
 
 # Tugas terjadwal untuk mengirim gambar
 @tasks.loop(minutes=1)
@@ -40,7 +86,6 @@ async def send_message():
     if prize is None:
         print('Semua hadiah sudah dibagikan.')
         return
-    # Satu hadiah yang sama dikirim ke semua user dalam satu putaran
     prize_id, img = prize[:2]
     hide_img(img)
     for user_id in manager.get_users():
@@ -54,11 +99,15 @@ async def send_message():
 async def send_image(user, image_path, prize_id):
     with open(image_path, 'rb') as img:
         file = discord.File(img)
-        button = discord.ui.Button(label="Dapatkan!", custom_id=str(prize_id))
+        button = discord.ui.Button(
+            label="Dapatkan!",
+            custom_id=str(prize_id)
+        )
         view = discord.ui.View()
         view.add_item(button)
         await user.send(file=file, view=view)
 
+# Menangani interaksi tombol
 @bot.event
 async def on_interaction(interaction):
     if interaction.type == discord.InteractionType.component:
@@ -67,18 +116,27 @@ async def on_interaction(interaction):
             return
         custom_id = int(custom_id)
         user_id = interaction.user.id
-
         if manager.get_winners_count(custom_id) < 3:
             res = manager.add_winner(user_id, custom_id)
             if res:
                 img = manager.get_prize_img(custom_id)
                 with open(f'img/{img}', 'rb') as photo:
                     file = discord.File(photo)
-                    await interaction.response.send_message(file=file, content="Selamat! Kamu mendapatkan gambar!")
+
+                    await interaction.response.send_message(
+                        file=file,
+                        content="Selamat! Kamu mendapatkan gambar!"
+                    )
             else:
-                await interaction.response.send_message(content="Kamu sudah mendapatkan gambar ini!", ephemeral=True)
+                await interaction.response.send_message(
+                    content="Kamu sudah mendapatkan gambar ini!",
+                    ephemeral=True
+                )
         else:
-            await interaction.response.send_message(content="Maaf, gambar sudah diambil oleh pemenang lain...", ephemeral=True)
+            await interaction.response.send_message(
+                content="Maaf, gambar sudah diambil oleh pemenang lain...",
+                ephemeral=True
+            )
 
 @bot.event
 async def on_ready():
