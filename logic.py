@@ -74,22 +74,71 @@ class DatabaseManager:
     def get_users(self):
         conn = sqlite3.connect(self.database)
         with conn:
-            conn.execute('SELECT * FROM users')
-            return [x[0] for x in cur.fetchall()]
+            cur = conn.cursor()
+            cur.execute('SELECT * FROM users')
+            return [x[0] for x in cur.fetchall()] 
+            
+    def get_random_prize(self):
+        conn = sqlite3.connect(self.database)
+        with conn:
+            cur = conn.cursor()
+            cur.execute('SELECT * FROM prizes WHERE used = 0 ORDER BY RANDOM() LIMIT 1')
+            return cur.fetchone()  # None jika hadiah sudah habis
+
+    def count_prizes(self):
+        conn = sqlite3.connect(self.database)
+        with conn:
+            cur = conn.cursor()
+            cur.execute('SELECT COUNT(*) FROM prizes')
+            return cur.fetchone()[0]
+
+    def fill_prizes(self, folder='img'):
+        # Isi tabel prizes hanya jika masih kosong (mencegah duplikat)
+        if self.count_prizes() == 0:
+            data = [(x,) for x in os.listdir(folder)]
+            self.add_prize(data)
         
     def get_prize_img(self, prize_id):
         conn = sqlite3.connect(self.database)
         with conn:
-            conn.execute('SELECT image FROM prizes WHERE prize_id = ?', (prize_id,))
-            return cur.fetchall() [0] [0]
-
-    def get_random_prize(self):
+            cur = conn.cursor()
+            cur.execute('SELECT image FROM prizes WHERE prize_id = ?', (prize_id, ))
+            return cur.fetchall()[0][0]
+        
+    def get_winners_count(self, prize_id):
         conn = sqlite3.connect(self.database)
         with conn:
-            conn.execute('SELECT * FROM prizes WHERE used = 0 ORDER BY RANDOM()')
-            return cur.fetchall()[0]
+            cur = conn.cursor()
+            cur.execute('SELECT COUNT(*) FROM winners WHERE prize_id = ?', (prize_id, ))
+            return cur.fetchall()[0][0]
+    
+    def get_winners_img(self, user_id):
+        conn = sqlite3.connect(self.database)
+        with conn:
+            cur = conn.cursor()
+            cur.execute(''' 
+SELECT image FROM winners 
+INNER JOIN prizes ON 
+winners.prize_id = prizes.prize_id
+WHERE user_id = ?''', (user_id, ))
+            return cur.fetchall()
+        
+    def get_rating(self):
+        conn = sqlite3.connect(self.database)
+        with conn:
+            cur = conn.cursor()
+            cur.execute('''
+SELECT users.user_name, COUNT(winners.prize_id) as count_prize FROM winners
+INNER JOIN users on users.user_id = winners.user_id
+GROUP BY winners.user_id
+ORDER BY count_prize DESC
+LIMIT 10''')
+            return cur.fetchall()
+        
+
 
 def hide_img(img_name):
+    os.makedirs('hidden_img', exist_ok=True)
     image = cv2.imread(f'img/{img_name}')
     blurred_image = cv2.GaussianBlur(image, (15, 15), 0)
     pixelated_image = cv2.resize(blurred_image, (30, 30), interpolation=cv2.INTER_NEAREST)
@@ -99,6 +148,4 @@ def hide_img(img_name):
 if __name__ == '__main__':
     manager = DatabaseManager(DATABASE)
     manager.create_tables()
-    prizes_img = os.listdir('img')
-    data = [(x,) for x in prizes_img]
-    manager.add_prize(data)
+    manager.fill_prizes()
